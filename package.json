@@ -23,6 +23,7 @@
     "@phosphor-icons/react": "^2.1.10",
     "@platformatic/vfs": "^0.4.0",
     "@streamdown/code": "^1.1.1",
+    "@vercel/analytics": "^2.0.1",
     "agents": "*",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

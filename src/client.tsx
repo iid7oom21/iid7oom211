@@ -24,6 +24,7 @@ import {
   XCircleIcon,
   XIcon
 } from "@phosphor-icons/react";
+import { Analytics } from "@vercel/analytics/react";
 import { code } from "@streamdown/code";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -519,13 +520,15 @@ function App() {
   const empty = messages.length === 0 && !earlier && !live && !running;
 
   return (
-    <div
-      className={`grid h-dvh overflow-hidden bg-kumo-elevated text-kumo-default ${
-        toolsOpen
-          ? "lg:grid-cols-[minmax(520px,1fr)_minmax(300px,26vw)]"
-          : "grid-cols-1"
-      }`}
-    >
+    <>
+      <Analytics />
+      <div
+        className={`grid h-dvh overflow-hidden bg-kumo-elevated text-kumo-default ${
+          toolsOpen
+            ? "lg:grid-cols-[minmax(520px,1fr)_minmax(300px,26vw)]"
+            : "grid-cols-1"
+        }`}
+      >
       <section className="flex min-h-0 min-w-0 flex-col" aria-label="Chat">
         <header className="shrink-0 border-b border-kumo-line bg-kumo-base">
           <div className="mx-auto flex h-[68px] max-w-3xl items-center justify-between gap-3 px-5">
@@ -759,7 +762,8 @@ function App() {
           onClose={() => setToolsOpen(false)}
         />
       ) : null}
-    </div>
+      </div>
+    </>
   );
 }
 
