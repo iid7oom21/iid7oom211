@@ -24,7 +24,6 @@ import {
   XCircleIcon,
   XIcon
 } from "@phosphor-icons/react";
-import { Analytics } from "@vercel/analytics/react";
 import { code } from "@streamdown/code";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -521,7 +520,6 @@ function App() {
 
   return (
     <>
-      <Analytics />
       <div
         className={`grid h-dvh overflow-hidden bg-kumo-elevated text-kumo-default ${
           toolsOpen

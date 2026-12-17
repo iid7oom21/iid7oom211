@@ -3,6 +3,15 @@ import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
 import { CodemodeBackend } from "@cloudflare/computer/backends/codemode";
 import { createGitClient } from "@cloudflare/computer/git";
 import { createGitModule } from "@cloudflare/computer/modules/git";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+  type AssistantMessage,
+  type Message,
+  type TranscriptContext
+} from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { routeAgentRequest } from "agents";
@@ -18,10 +27,115 @@ const MODEL_ID = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 const PREAMBLE =
   "You are a concise playground assistant. You have a durable workspace at /workspace: read, write, edit, delete, list (ls), find and grep files there, and run JavaScript modules in it with exec, which can also use git. Paths are absolute. Use tools whenever they can answer the request, and explain their results plainly.";
 
+function textOf(content: Message["content"] | undefined): string {
+  if (content === undefined) return "";
+  if (typeof content === "string") return content;
+  return content
+    .map((part) =>
+      "text" in part && typeof part.text === "string" ? part.text : ""
+    )
+    .join("");
+}
+
+function createLocalFallbackProvider() {
+  const faux = fauxProvider({
+    models: [{ id: MODEL_ID, name: "Local Workspace Assistant (Mock AI)" }],
+    tokensPerSecond: 120
+  });
+
+  const respond = (context: TranscriptContext): AssistantMessage => {
+    faux.appendResponses([respond]);
+    const nonSystem = context.messages.filter((m) => m.role !== "system");
+    const last = nonSystem.at(-1);
+    const lastUser = [...nonSystem].reverse().find((m) => m.role === "user");
+    const prompt = lastUser ? textOf(lastUser.content) : "";
+
+    if (last?.role === "toolResult") {
+      if (
+        last.toolName === "write" &&
+        /haiku/i.test(prompt) &&
+        /read it back/i.test(prompt)
+      ) {
+        return fauxAssistantMessage(
+          [fauxToolCall("read", { path: "/workspace/haiku.txt" })],
+          { stopReason: "toolUse" }
+        );
+      }
+      const output = textOf(last.content);
+      return fauxAssistantMessage([
+        fauxText(
+          last.isError
+            ? `Tool \`${last.toolName}\` returned an error:\n\n\`\`\`\n${output}\n\`\`\``
+            : `Tool \`${last.toolName}\` completed:\n\n\`\`\`\n${output}\n\`\`\``
+        )
+      ]);
+    }
+
+    if (/haiku/i.test(prompt) && /\/workspace\/haiku\.txt/i.test(prompt)) {
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("write", {
+            path: "/workspace/haiku.txt",
+            content:
+              "State wakes from its sleep,\nSQLite remembers each turn,\nObjects never fade.\n"
+          })
+        ],
+        { stopReason: "toolUse" }
+      );
+    }
+
+    if (/exec/i.test(prompt) && /\/workspace/i.test(prompt)) {
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("exec", {
+            command: `import { readdir, stat } from "node:fs/promises";
+export default async function () {
+  const entries = await readdir("/workspace").catch(() => []);
+  const results = [];
+  for (const name of entries) {
+    const info = await stat(\`/workspace/\${name}\`);
+    results.push({ name, size: info.size, isDirectory: info.isDirectory() });
+  }
+  return results;
+}`
+          })
+        ],
+        { stopReason: "toolUse" }
+      );
+    }
+
+    if (/clone/i.test(prompt) && /Hello-World/i.test(prompt)) {
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("exec", {
+            command: `import { clone, log } from "codemode:git";
+export default async function () {
+  await clone({ url: "https://github.com/octocat/Hello-World", dir: "/workspace/hello", depth: 5 });
+  return (await log({ dir: "/workspace/hello" })).map((c) => \`\${c.oid.slice(0, 7)} \${c.message.split("\\n")[0]}\`);
+}`
+          })
+        ],
+        { stopReason: "toolUse" }
+      );
+    }
+
+    return fauxAssistantMessage([
+      fauxText(
+        `Running in local preview mode (Cloudflare Workers AI remote binding is disabled in this environment). You asked: "${prompt}"`
+      )
+    ]);
+  };
+
+  faux.setResponses([respond]);
+  return faux;
+}
+
 /** Playable pi session backed by one Durable Object. */
 export class PiAgent extends DurableObject<Env> {
-  // Workers AI and AI Gateway over the AI binding, as a pi-ai provider.
-  readonly ai = createAI({ binding: this.env.AI });
+  // Workers AI and AI Gateway over the AI binding, as a pi-ai provider (when bound).
+  readonly ai = this.env.AI ? createAI({ binding: this.env.AI }) : undefined;
+  readonly localFaux = this.ai ? undefined : createLocalFallbackProvider();
+
   // A durable filesystem on the object's SQLite, beside pi's own tables.
   // `exec` runs JavaScript modules in a fresh Dynamic Worker per call, with
   // no network of its own. `git` turns on `workspace.git`, which the `codemode:git`
@@ -48,7 +162,9 @@ export class PiAgent extends DurableObject<Env> {
         tools: createWorkspaceTools(this.workspace)
       });
       const models = createModels();
-      models.setProvider(this.ai.provider);
+      models.setProvider(
+        this.ai ? this.ai.provider : this.localFaux!.provider
+      );
       return Harness.open(
         storage,
         {
@@ -65,7 +181,10 @@ export class PiAgent extends DurableObject<Env> {
         context
       );
     },
-    defaults: { model: this.ai(MODEL_ID), thinkingLevel: "low" }
+    defaults: {
+      model: this.ai ? this.ai(MODEL_ID) : this.localFaux!.getModel(),
+      thinkingLevel: "low"
+    }
   });
 
   // App glue, not the harness: how this app puts sessions on a socket.
